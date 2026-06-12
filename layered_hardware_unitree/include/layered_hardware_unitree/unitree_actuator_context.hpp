@@ -4,6 +4,7 @@
 #include <limits>
 #include <memory>
 #include <sstream>
+#include <vector>
 
 #include <unitree_actuator_sdk_ros/unitree_actuator_sdk_ros.hpp>
 
@@ -18,6 +19,8 @@ struct UnitreeActuatorContext {
   // params
   const uasr::MotorType motor_type;
   const double pos_gain, vel_gain;
+  const double temperature_limit;
+  const std::vector<double> torque_limits;
 
   // states
   double pos = std::numeric_limits<double>::quiet_NaN(),

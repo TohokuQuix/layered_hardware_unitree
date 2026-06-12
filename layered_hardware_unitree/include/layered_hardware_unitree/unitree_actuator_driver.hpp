@@ -14,6 +14,7 @@
 #include <layered_hardware_unitree/logging_utils.hpp>
 #include <layered_hardware_unitree/operating_mode_interface.hpp>
 #include <layered_hardware_unitree/position_mode.hpp>
+#include <layered_hardware_unitree/safe_velocity_mode.hpp>
 #include <layered_hardware_unitree/torque_mode.hpp>
 #include <layered_hardware_unitree/unitree_actuator_context.hpp>
 #include <layered_hardware_unitree/velocity_mode.hpp>
@@ -32,13 +33,16 @@ public:
     // parse parameters for this actuator
     unsigned char id;
     std::string motor_type_str;
-    double pos_gain, vel_gain;
+    double pos_gain, vel_gain, temperature_limit;
+    std::vector<double> torque_limits;
     std::vector<std::string> mapped_mode_names;
     try {
       id = static_cast<unsigned char>(params["id"].as<int>());
       motor_type_str = params["motor_type"].as<std::string>();
       pos_gain = params["pos_gain"].as<double>(0.1);
       vel_gain = params["vel_gain"].as<double>(0.05);
+      temperature_limit = params["temperature_limit"].as<double>(0.0);
+      torque_limits = params["torque_limits"].as<std::vector<double>>(std::vector<double>{});
       for (const auto &iface_mode_name_pair : params["operating_mode_map"]) {
         bound_interfaces_.emplace_back(iface_mode_name_pair.first.as<std::string>());
         mapped_mode_names.emplace_back(iface_mode_name_pair.second.as<std::string>());
@@ -58,7 +62,8 @@ public:
     }
 
     // allocate data structure
-    context_.reset(new UnitreeActuatorContext{name, serial, id, motor_type, pos_gain, vel_gain});
+    context_.reset(new UnitreeActuatorContext{name, serial, id, motor_type, pos_gain, vel_gain,
+                                              temperature_limit, torque_limits});
 
     // make operating mode map from interface name to unitree's operating mode
     for (const auto &mode_name : mapped_mode_names) {
@@ -151,6 +156,8 @@ private:
       return std::make_shared<VelocityMode>(context_);
     } else if (mode_str == "torque") {
       return std::make_shared<TorqueMode>(context_);
+    } else if (mode_str == "safe_velocity") {
+      return std::make_shared<SafeVelocityMode>(context_);
     } else {
       throw std::runtime_error("Unknown operating mode name \"" + mode_str + "\" for " +
                                get_display_name(*context_));
