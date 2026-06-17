@@ -57,6 +57,10 @@ static ::MotorType to_original_motor_type(const MotorType type) {
   }
 }
 
+double query_gear_ratio(const MotorType type) {
+  return ::queryGearRatio(to_original_motor_type(type));
+}
+
 static MotorType to_motor_type(const ::MotorType orig_type) {
   switch (orig_type) {
   case ::MotorType::A1:

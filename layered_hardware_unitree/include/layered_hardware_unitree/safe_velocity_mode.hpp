@@ -39,25 +39,30 @@ public:
 
   virtual void write(const rclcpp::Time &time, const rclcpp::Duration & /*period*/) override {
     bool is_limit = false;
+    bool is_torque_limit = false;
+    double vel_gain = !std::isnan(context_->vel_gain) ? context_->vel_gain : 0.;
 
     const double effort = std::abs(context_->eff);
-    if (has_torque_limit() && !is_stopping_ && context_->torque_limits.front() < effort) {
-      for (std::size_t i = 1; i < context_->torque_limits.size(); ++i) {
-        const double lower = context_->torque_limits[i - 1];
-        const double upper = context_->torque_limits[i];
-        if (lower < effort && effort < upper) {
-          const double n_limits = static_cast<double>(context_->torque_limits.size() - 1);
-          const double scale = (1.0 / n_limits) / (lower - upper) * (effort - lower) +
-                               (n_limits - static_cast<double>(i) + 1.0) / n_limits;
-          set_velocity(context_->vel_cmd * scale);
-          break;
-        }
+    if (has_torque_limit() && !is_stopping_) {
+      const double soft_limit = torque_soft_limit();
+      const double hard_limit = torque_hard_limit();
+      const double approx_torque =
+          std::abs(compute_approximate_output_torque(0., command_velocity(), 0., 0., vel_gain));
+
+      if (soft_limit < approx_torque && approx_torque != 0.) {
+        vel_gain *= soft_limit / approx_torque;
+        is_torque_limit = true;
       }
 
-      if (context_->torque_limits.back() < effort) {
-        set_velocity(0.);
+      if (soft_limit < effort && effort != 0.) {
+        vel_gain *= soft_limit / effort;
+        is_torque_limit = true;
       }
-      is_limit = true;
+
+      if (hard_limit < effort) {
+        set_velocity(0.);
+        is_limit = true;
+      }
     }
 
     if (has_temperature_limit() && context_->temperature_limit < context_->temperature) {
@@ -65,14 +70,14 @@ public:
       is_limit = true;
     }
 
-    const bool do_write_vel =
-        !std::isnan(context_->vel_cmd) && context_->vel_cmd != prev_vel_cmd_ && !is_limit;
+    const bool do_write_vel = !std::isnan(context_->vel_cmd) &&
+                              (context_->vel_cmd != prev_vel_cmd_ || is_torque_limit) && !is_limit;
     if (do_write_vel) {
       if (context_->vel_cmd == 0. && !is_stopping_) {
         set_position(context_->pos);
         is_stopping_ = true;
       } else {
-        set_velocity(context_->vel_cmd);
+        set_velocity(context_->vel_cmd, vel_gain);
         is_stopping_ = false;
       }
     }
@@ -111,15 +116,39 @@ private:
     cmd_.q = !std::isnan(pos) ? pos : 0.;
   }
 
-  void set_velocity(const double vel) {
+  void set_velocity(const double vel) { set_velocity(vel, context_->vel_gain); }
+
+  void set_velocity(const double vel, const double vel_gain) {
     set_cmd_zero();
-    cmd_.kd = !std::isnan(context_->vel_gain) ? context_->vel_gain : 0.;
+    cmd_.kd = !std::isnan(vel_gain) ? vel_gain : 0.;
     cmd_.dq = !std::isnan(vel) ? vel : 0.;
   }
 
   bool has_temperature_limit() const { return context_->temperature_limit != 0.; }
 
   bool has_torque_limit() const { return context_->torque_limits.size() > 1; }
+
+  double torque_soft_limit() const { return context_->torque_limits.front(); }
+
+  double torque_hard_limit() const { return context_->torque_limits.back(); }
+
+  double command_velocity() const {
+    return !std::isnan(context_->vel_cmd) ? context_->vel_cmd : 0.;
+  }
+
+  double compute_approximate_output_torque(const double pos_cmd, const double vel_cmd,
+                                           const double eff_cmd, const double pos_gain,
+                                           const double vel_gain) const {
+    const double ratio = uasr::query_gear_ratio(context_->motor_type);
+    if (ratio == 0.) {
+      return eff_cmd;
+    }
+
+    const double rotor_pos_torque = pos_gain * (pos_cmd * ratio - data_.q * ratio);
+    const double rotor_vel_torque = vel_gain * (vel_cmd * ratio - data_.dq * ratio);
+    const double rotor_eff_torque = eff_cmd / ratio;
+    return (rotor_eff_torque + rotor_vel_torque + rotor_pos_torque) * ratio;
+  }
 
   void update_states() {
     context_->pos = data_.q;

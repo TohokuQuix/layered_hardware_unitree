@@ -16,6 +16,8 @@ MotorType to_motor_type(const std::string &str);
 
 std::string to_string(const MotorType type);
 
+double query_gear_ratio(const MotorType type);
+
 // ========================
 // Motor's operation modes
 

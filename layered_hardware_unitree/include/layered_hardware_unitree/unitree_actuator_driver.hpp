@@ -42,12 +42,12 @@ public:
       pos_gain = params["pos_gain"].as<double>(0.1);
       vel_gain = params["vel_gain"].as<double>(0.05);
       temperature_limit = params["temperature_limit"].as<double>(0.0);
-      torque_limits = params["torque_limits"].as<std::vector<double>>(std::vector<double>{});
+      torque_limits = parse_torque_limits(params["torque_limits"]);
       for (const auto &iface_mode_name_pair : params["operating_mode_map"]) {
         bound_interfaces_.emplace_back(iface_mode_name_pair.first.as<std::string>());
         mapped_mode_names.emplace_back(iface_mode_name_pair.second.as<std::string>());
       }
-    } catch (const YAML::Exception &error) {
+    } catch (const std::exception &error) {
       throw std::runtime_error("Failed to parse parameters for \"" + name +
                                "\" actuator: " + error.what());
     }
@@ -147,6 +147,35 @@ public:
   }
 
 private:
+  static std::vector<double> parse_torque_limits(const YAML::Node &limits_node) {
+    if (!limits_node) {
+      return {};
+    }
+
+    std::vector<double> torque_limits;
+    if (limits_node.IsSequence()) {
+      torque_limits = limits_node.as<std::vector<double>>();
+    } else if (limits_node.IsMap()) {
+      if (!limits_node["soft"] || !limits_node["hard"]) {
+        throw std::runtime_error("\"torque_limits\" map requires \"soft\" and \"hard\" entries");
+      }
+      torque_limits = {limits_node["soft"].as<double>(), limits_node["hard"].as<double>()};
+    } else {
+      throw std::runtime_error("\"torque_limits\" must be a sequence or a map");
+    }
+
+    validate_torque_limits(torque_limits);
+    return torque_limits;
+  }
+
+  static void validate_torque_limits(const std::vector<double> &torque_limits) {
+    for (std::size_t i = 1; i < torque_limits.size(); ++i) {
+      if (torque_limits[i] <= torque_limits[i - 1]) {
+        throw std::runtime_error("\"torque_limits\" must be strictly increasing");
+      }
+    }
+  }
+
   std::shared_ptr<OperatingModeInterface> make_operating_mode(const std::string &mode_str) const {
     if (mode_str == "brake") {
       return std::make_shared<BrakeMode>(context_);
